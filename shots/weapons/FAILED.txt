@@ -1,0 +1,7 @@
+page.screenshot: Timeout 30000ms exceeded.
+Call log:
+[2m  - taking page screenshot[22m
+[2m  - waiting for fonts to load...[22m
+[2m  - fonts loaded[22m
+
+    at main (D:\source\cyberpunkish\tools\shoot-weapon.mjs:204:18)

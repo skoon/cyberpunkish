@@ -1,0 +1,81 @@
+{
+  "manifest": [
+    {
+      "settle": 16,
+      "name": "street",
+      "pos": [
+        0,
+        1.7,
+        30
+      ],
+      "look": [
+        0,
+        12,
+        -60
+      ],
+      "desc": "Eye-level street canyon looking down the main drag",
+      "file": "D:\\source\\cyberpunkish\\shots\\base\\street.png"
+    },
+    {
+      "settle": 16,
+      "name": "alley",
+      "pos": [
+        -52,
+        1.7,
+        -8
+      ],
+      "look": [
+        -52,
+        4,
+        -80
+      ],
+      "desc": "Tight alley between two blocks",
+      "file": "D:\\source\\cyberpunkish\\shots\\base\\alley.png"
+    },
+    {
+      "settle": 16,
+      "name": "roof",
+      "pos": [
+        0,
+        78,
+        40
+      ],
+      "look": [
+        0,
+        30,
+        -80
+      ],
+      "desc": "Rooftop skyline overview",
+      "file": "D:\\source\\cyberpunkish\\shots\\base\\roof.png"
+    },
+    {
+      "settle": 16,
+      "name": "ground",
+      "pos": [
+        0,
+        0.45,
+        18
+      ],
+      "look": [
+        0,
+        0.3,
+        -40
+      ],
+      "desc": "Near-ground shot to judge wet asphalt + reflections",
+      "file": "D:\\source\\cyberpunkish\\shots\\base\\ground.png"
+    }
+  ],
+  "perf": {
+    "drawCalls": 37,
+    "triangles": 16016,
+    "programs": 20,
+    "textures": 39,
+    "geometries": 6
+  },
+  "fps": null,
+  "renderInfo": {
+    "webgl2": true,
+    "maxAniso": 16,
+    "renderer": "ANGLE (AMD, AMD Radeon(TM) Vega 8 Graphics (0x000015D8) Direct3D11 vs_5_0 ps_5_0, D3D11)"
+  }
+}
