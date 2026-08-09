@@ -94,7 +94,10 @@ async function main() {
     page.on('console', (m) => logs.push(`[${m.type()}] ${m.text()}`));
     page.on('pageerror', (e) => logs.push(`[pageerror] ${e.message}\n${e.stack ?? ''}`));
 
-    await page.goto(url, { waitUntil: 'domcontentloaded' });
+    // Pin the quality preset. Headless frames are far slower than the 30fps
+    // floor, so the adaptive guard would otherwise step the world down to `low`
+    // mid-run and every shot after that would be of a preset we did not ask for.
+    await page.goto(`${url}?adaptive=0`, { waitUntil: 'domcontentloaded' });
 
     await page.waitForFunction(
       () => window.__READY__ === true || window.__BOOT_ERROR__,

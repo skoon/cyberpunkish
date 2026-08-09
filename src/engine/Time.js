@@ -5,6 +5,22 @@
 export const FIXED_STEP = 1 / 60;
 const MAX_FRAME_DELTA = 0.25; // clamp after tab-out so we never spiral
 
+/**
+ * Fixed steps allowed per rendered frame.
+ *
+ * Below ~30fps the accumulator asks for more than this every single frame, so
+ * this cap decides how much simulation a slow frame is allowed to add. It was
+ * 5, which meant `physics`, `crowd` and `traffic` each ran five times per
+ * rendered frame — 16.6ms measured at 12fps — and formed a feedback loop where
+ * a slow frame made the next one slower still.
+ *
+ * At 2 the simulation dilates slightly under sustained load instead of
+ * consuming the frame. That is the deliberate trade: on a machine that cannot
+ * keep up, the world runs a little slow rather than the game being unplayable.
+ * Above ~30fps this cap is never reached and behaviour is unchanged.
+ */
+export const MAX_STEPS = 2;
+
 export class Time {
   constructor() {
     this.now = performance.now() / 1000;
@@ -31,7 +47,7 @@ export class Time {
 
     this._accumulator += this.delta;
     let steps = 0;
-    while (this._accumulator >= FIXED_STEP && steps < 5) {
+    while (this._accumulator >= FIXED_STEP && steps < MAX_STEPS) {
       this._accumulator -= FIXED_STEP;
       steps++;
     }

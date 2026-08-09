@@ -18,6 +18,9 @@ import { Menus, PauseMenu } from './Menus.js';
 
 const DEG = 180 / Math.PI;
 
+/** Scratch for reading the drawing buffer size when a probe reports itself. */
+const _bufSize = new THREE.Vector2();
+
 const MODE_LABELS = { auto: 'FULL AUTO', semi: 'SEMI', burst: 'BURST', charge: 'CHARGE', single: 'SINGLE' };
 const MODE_SETS = {
   auto: ['SEMI', 'BURST', 'FULL AUTO'],
@@ -386,9 +389,231 @@ export class HUD extends System {
 
   onPauseAction(act) {
     if (act === 'resume') this.closePause();
-    else if (act === 'settings') this.toasts.push('warn', 'SETTINGS OFFLINE', 'MODULE NOT INSTALLED');
+    else if (act === 'settings') this.pause.setPage('settings');
     else if (act === 'quit') this.toasts.push('warn', 'DISCONNECT REFUSED', 'NEURAL LINK IS LOAD BEARING');
     else this.openMenu(act);
+  }
+
+  /**
+   * Graphics panel. The HUD owns no render state — it asks the renderer and the
+   * perf guard, both reached through `ctx.sys` per hard rule 1.
+   */
+  onGraphicsAction(act, value) {
+    const ctx = this.ctx;
+    if (act === 'quality') {
+      ctx.sys.renderer?.setQuality(value, ctx);
+      this.pause.syncGraphics(ctx);
+    } else if (act === 'adaptive') {
+      const guard = ctx.sys.perfguard;
+      if (!guard) return;
+      guard.setAdaptive(!guard.adaptive);
+      this.pause.syncGraphics(ctx);
+    } else if (act === 'weather') {
+      const w = ctx.state.weather ?? (ctx.state.weather = {});
+      w.enabled = w.enabled === false;
+      this.pause.syncGraphics(ctx);
+    } else if (act === 'probe') {
+      this._runFrameProbe();
+    } else if (act === 'probeEffects') {
+      this._runEffectProbe();
+    } else if (act === 'probeCpu') {
+      this._runCpuProbe();
+    }
+  }
+
+  /**
+   * Times the frame with shadows off and with post off, so the split between
+   * scene submission, shadow pass and the post chain is readable on the machine
+   * that actually has the problem. The headless harness runs on SwiftShader and
+   * cannot answer this — see ARCHITECTURE.md "Verifying your work".
+   */
+  /**
+   * Median cost of one pipeline render, in ms.
+   *
+   * Delegates to the renderer, which times back-to-back renders with a GPU
+   * sync. An earlier version sampled requestAnimationFrame deltas and was
+   * worthless: those are quantised to the display refresh, so every effect
+   * appeared to cost exactly one 16.67ms interval.
+   */
+  async _medianFrameMs(label) {
+    this.pause.setDiagnostic(`MEASURING // ${label}`, true);
+    // Yield first so the label paints before the sync renders block the thread.
+    await new Promise((r) => requestAnimationFrame(r));
+    return this.ctx.sys.renderer?.measureFrameMs() ?? 0;
+  }
+
+  /**
+   * Per-effect cost breakdown. Removes one effect at a time and re-times the
+   * frame, so the post chain stops being a single 133ms blob and becomes a
+   * ranked list. Uses the renderer's own add/removeEffect, which rebuilds the
+   * chain without disposing anything.
+   */
+  async _runEffectProbe() {
+    if (this._probing) return;
+    this._probing = true;
+    const ctx = this.ctx;
+    const renderer = ctx.sys.renderer;
+    if (!renderer) { this._probing = false; return; }
+
+    const restore = [];
+    try {
+      const full = await this._medianFrameMs('FULL');
+      const rows = [];
+
+      // The normal buffer is a second full scene submission, not a shader
+      // effect, and only SSAO and SSR consume it — so it is worth its own line.
+      if (renderer.normalPass?.enabled) {
+        renderer.normalPass.enabled = false;
+        rows.push(['normalPass', full - await this._medianFrameMs('NORMALPASS OFF')]);
+        renderer.normalPass.enabled = true;
+      }
+
+      for (const key of Object.keys(renderer.effects)) {
+        const effect = renderer.effects[key];
+        if (!effect) continue;
+        const slot = renderer.slots[key];
+        renderer.removeEffect(key, ctx);
+        restore.push([key, effect, slot]);
+        rows.push([key, full - await this._medianFrameMs(`${key.toUpperCase()} OFF`)]);
+        renderer.addEffect(key, effect, ctx, { slot });
+        restore.pop();
+      }
+
+      rows.sort((a, b) => b[1] - a[1]);
+      const top = rows
+        .filter(([, saved]) => saved > 0.5)
+        .map(([k, saved]) => `${k} ${saved.toFixed(1)}ms`)
+        .join(' // ');
+      this.pause.setDiagnostic(
+        `${this._conditions()} // FULL ${full.toFixed(1)}ms (${Math.round(1000 / full)}fps) // `
+        + (top || 'no single effect above 0.5ms'),
+      );
+    } catch (err) {
+      // Never leave the chain missing an effect because a probe threw.
+      for (const [key, effect, slot] of restore) renderer.addEffect(key, effect, ctx, { slot });
+      if (renderer.normalPass) renderer.normalPass.enabled = true;
+      this.pause.setDiagnostic(`EFFECT PROBE FAILED // ${err?.message ?? err}`);
+    } finally {
+      this._probing = false;
+    }
+  }
+
+  /**
+   * The conditions a reading was taken under. Every probe reports these,
+   * because comparing two numbers taken at different presets or resolutions —
+   * which is easy to do by accident — produces confident nonsense.
+   */
+  _conditions() {
+    const ctx = this.ctx;
+    const gl = ctx.renderer;
+    const buf = gl?.getDrawingBufferSize?.(_bufSize);
+    const weather = ctx.state?.weather?.enabled === false ? 'weather off' : 'weather on';
+    return `[${ctx.state?.quality ?? '?'} // `
+      + `${buf ? `${buf.x}x${buf.y}` : '?'} @${gl?.getPixelRatio?.().toFixed(2) ?? '?'} // `
+      + `${weather}]`;
+  }
+
+  /**
+   * Per-system CPU cost. Unlike the render probes this must watch real frames
+   * go by — the cost being hunted is in the update loop, so blocking the thread
+   * to measure would hide exactly what we are looking for.
+   */
+  async _runCpuProbe() {
+    if (this._probing) return;
+    this._probing = true;
+    const ctx = this.ctx;
+    const engine = ctx.engine;
+    if (!engine) { this._probing = false; return; }
+
+    try {
+      engine.profileMs.clear();
+      engine.profile = true;
+      this.pause.setDiagnostic('MEASURING // CPU BY SYSTEM', true);
+
+      // Sample the true frame interval alongside the per-system work. The gap
+      // between them is time spent outside our JavaScript entirely — browser
+      // style/layout/paint of the HUD, compositing, and waiting on GPU work
+      // that render() only queued. Reporting only the work we can see would
+      // imply a frame rate the game is not achieving.
+      const deltas = [];
+      await new Promise((resolve) => {
+        const t0 = performance.now();
+        const tick = () => {
+          deltas.push(ctx.time.unscaledDelta);
+          if (performance.now() - t0 >= 3000) resolve();
+          else requestAnimationFrame(tick);
+        };
+        requestAnimationFrame(tick);
+      });
+
+      const rows = engine.profileReport();
+      const accounted = rows.reduce((a, [, ms]) => a + ms, 0);
+      const usable = deltas.filter((d) => d > 0).sort((a, b) => a - b);
+      const frame = usable.length ? usable[usable.length >> 1] * 1000 : 0;
+      const gap = frame - accounted;
+
+      const top = rows
+        .filter(([, ms]) => ms > 0.2)
+        .slice(0, 8)
+        .map(([id, ms]) => `${id} ${ms.toFixed(1)}ms`)
+        .join(' // ');
+      this.pause.setDiagnostic(
+        `${this._conditions()} // `
+        + `FRAME ${frame.toFixed(1)}ms (${frame > 0 ? Math.round(1000 / frame) : 0}fps) // `
+        + `ACCOUNTED ${accounted.toFixed(1)}ms // `
+        + `OUTSIDE JS ${gap.toFixed(1)}ms // `
+        + (top || 'no system above 0.2ms'),
+      );
+    } catch (err) {
+      this.pause.setDiagnostic(`CPU PROBE FAILED // ${err?.message ?? err}`);
+    } finally {
+      engine.profile = false;
+      this._probing = false;
+    }
+  }
+
+  async _runFrameProbe() {
+    if (this._probing) return;
+    this._probing = true;
+    const ctx = this.ctx;
+    this.pause.setDiagnostic('MEASURING // FULL', true);
+
+    const median = (label) => this._medianFrameMs(label);
+
+    const renderer = ctx.sys.renderer;
+    const shadowsWere = ctx.renderer.shadowMap.enabled;
+    const postWere = renderer?.mainEffectPass?.enabled ?? true;
+
+    try {
+      const full = await median('FULL');
+
+      ctx.renderer.shadowMap.enabled = false;
+      ctx.renderer.shadowMap.autoUpdate = false;
+      const noShadows = await median('NO SHADOWS');
+      ctx.renderer.shadowMap.enabled = shadowsWere;
+      ctx.renderer.shadowMap.autoUpdate = shadowsWere;
+
+      if (renderer?.mainEffectPass) renderer.mainEffectPass.enabled = false;
+      const noPost = await median('NO POST');
+      if (renderer?.mainEffectPass) renderer.mainEffectPass.enabled = postWere;
+
+      const ms = (v) => `${v.toFixed(1)}ms`;
+      const fps = (v) => (v > 0 ? Math.round(1000 / v) : 0);
+      this.pause.setDiagnostic(
+        `${this._conditions()} // `
+        + `FULL ${ms(full)} (${fps(full)}fps) // `
+        + `NO SHADOWS ${ms(noShadows)} (-${ms(Math.max(0, full - noShadows))}) // `
+        + `NO POST ${ms(noPost)} (-${ms(Math.max(0, full - noPost))})`,
+      );
+    } catch (err) {
+      // Restore before surfacing, or a failed probe leaves the pipeline off.
+      ctx.renderer.shadowMap.enabled = shadowsWere;
+      ctx.renderer.shadowMap.autoUpdate = shadowsWere;
+      if (renderer?.mainEffectPass) renderer.mainEffectPass.enabled = postWere;
+      this.pause.setDiagnostic(`PROBE FAILED // ${err?.message ?? err}`);
+    } finally {
+      this._probing = false;
+    }
   }
 
   startDialogue(node) {
@@ -662,7 +887,7 @@ export class HUD extends System {
     this.scanner.update(dt, this._w, this._h);
     this.dialogue.update(dt);
     this.breach.update(dt);
-    this.pause.update(this._elapsed);
+    this.pause.update(this._elapsed, ctx);
 
     setClass(this.root, 'hurt', hp < 0.5);
     setClass(this.root, 'critical', hp < 0.26);
@@ -674,6 +899,9 @@ export class HUD extends System {
       if (this.breach.open) this.closeBreach();
       else if (this.dialogue.open) this.closeDialogue();
       else if (this._menu) this.closeMenu();
+      // Settings is a page of the pause overlay, so ESC steps back to the
+      // menu list rather than unpausing straight out of it.
+      else if (this._paused && this.pause.page === 'settings') this.pause.setPage('root');
       else if (this._paused) this.closePause();
       else this.openPause();
     }

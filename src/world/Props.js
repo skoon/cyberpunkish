@@ -3,6 +3,7 @@ import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js
 import { System } from '../engine/Engine.js';
 import { makeRng, fbm2 } from '../engine/Assets.js';
 import { GROUP } from '../engine/Physics.js';
+import { InstanceCuller, CULL_NEAR } from './InstanceCull.js';
 
 /* ------------------------------------------------------------------ */
 /* Shared scratch                                                      */
@@ -736,6 +737,10 @@ export class Props extends System {
     this.dynamicMeshes = {};
     this.steam = null;
     this.kits = null;
+    // Street furniture is small and low, so every registered set takes the
+    // near radius. Steam and the Rapier-driven spawn pool stay out of it —
+    // both already have their own per-frame handling.
+    this._culler = new InstanceCuller();
     this.instanceCount = 0;
     this.colliderCount = 0;
 
@@ -1456,6 +1461,7 @@ export class Props extends System {
       mesh.castShadow = false;
       mesh.receiveShadow = false;
       mesh.renderOrder = wall ? 2 : 1;
+      const centres = new Float32Array(list.length * 3);
       for (let i = 0; i < list.length; i++) {
         const it = list[i];
         _euler.set(wall ? 0 : -Math.PI / 2, it.ry ?? 0, it.rz ?? 0, 'YXZ');
@@ -1464,10 +1470,15 @@ export class Props extends System {
         _scl.set(it.sx ?? 1, it.sy ?? 1, 1);
         _mat4.compose(_pos, _quat, _scl);
         mesh.setMatrixAt(i, _mat4);
+        centres[i * 3] = it.x;
+        centres[i * 3 + 1] = it.y;
+        centres[i * 3 + 2] = it.z;
       }
       mesh.instanceMatrix.needsUpdate = true;
       this.group.add(mesh);
       this.meshes.push(mesh);
+      // Decals are flat and unreadable at range, so they take the same radius.
+      this._culler.add(mesh, centres, { radius: CULL_NEAR });
       this.instanceCount += list.length;
       return mesh;
     };
@@ -1486,6 +1497,7 @@ export class Props extends System {
       mesh.name = `prop:${name}`;
       mesh.castShadow = !!kit.cast;
       mesh.receiveShadow = true;
+      const centres = new Float32Array(list.length * 3);
       for (let i = 0; i < list.length; i++) {
         const it = list[i];
         _euler.set(0, it.ry ?? 0, 0, 'YXZ');
@@ -1495,10 +1507,14 @@ export class Props extends System {
         _scl.set(s, s, s);
         _mat4.compose(_pos, _quat, _scl);
         mesh.setMatrixAt(i, _mat4);
+        centres[i * 3] = it.x;
+        centres[i * 3 + 1] = it.y;
+        centres[i * 3 + 2] = it.z;
       }
       mesh.instanceMatrix.needsUpdate = true;
       this.group.add(mesh);
       this.meshes.push(mesh);
+      this._culler.add(mesh, centres, { radius: CULL_NEAR });
       this.instanceCount += list.length;
     }
   }
@@ -1830,6 +1846,12 @@ export class Props extends System {
     if ((this._frame++ & 7) === 0) this._updateLights(ctx);
   }
 
+  /** Runs before render, so the counts it sets apply to this frame's passes. */
+  lateUpdate(dt, ctx) {
+    if (!this.built) return;
+    this._culler.update(ctx.camera.position);
+  }
+
   _updateSteam(dt, ctx) {
     const st = this.steam;
     if (!st) return;
@@ -1866,6 +1888,7 @@ export class Props extends System {
   /* ---------------- teardown ---------------- */
 
   dispose() {
+    this._culler.dispose();
     for (const m of this.meshes) {
       m.geometry?.dispose();
       if (m.isInstancedMesh) m.dispose();

@@ -4,6 +4,7 @@ import { System } from '../engine/Engine.js';
 import { makeRng } from '../engine/Assets.js';
 // Pure geometry helpers from the same world-geometry pass — not a System handle.
 import { MeshBuilder, FLOOR_H } from './City.js';
+import { InstanceCuller, CULL_NEAR, CULL_FAR } from './InstanceCull.js';
 
 const YAXIS = new THREE.Vector3(0, 1, 0);
 const WHITE = [1, 1, 1];
@@ -22,12 +23,19 @@ function withColor(geo, r = 1, g = 1, b = 1) {
 
 /** Collects instances for one base geometry, then bakes a single InstancedMesh. */
 class InstSet {
-  constructor(name, geo, mat, { cast = false } = {}) {
+  constructor(name, geo, mat, { cast = false, radius = CULL_NEAR } = {}) {
     this.name = name; this.geo = geo; this.mat = mat; this.cast = cast;
-    this.m = []; this.c = [];
+    this.radius = radius;
+    this.m = []; this.c = []; this.p = [];
   }
-  push(matrix, col = WHITE) { this.m.push(matrix.clone()); this.c.push(col); }
-  build(group) {
+  push(matrix, col = WHITE) {
+    this.m.push(matrix.clone());
+    this.c.push(col);
+    // Translation column of the composed matrix — the culler's centre.
+    const e = matrix.elements;
+    this.p.push(e[12], e[13], e[14]);
+  }
+  build(group, culler) {
     if (!this.m.length) return null;
     const im = new THREE.InstancedMesh(this.geo, this.mat, this.m.length);
     const col = new THREE.Color();
@@ -42,6 +50,7 @@ class InstSet {
     im.name = this.name;
     im.computeBoundingSphere();
     group.add(im);
+    culler?.add(im, new Float32Array(this.p), { radius: this.radius });
     return im;
   }
 }
@@ -84,21 +93,28 @@ export class Facades extends System {
     this._buildShopMaterial(ctx.sys.assets);
     this._buildBaseGeometries();
 
+    // Radius tiers: greebles that only read up close take CULL_NEAR; anything
+    // that contributes to a silhouette or a roofline takes CULL_FAR, so the
+    // skyline still reads from the roof and lookup camera angles.
+    this._culler = new InstanceCuller();
+    const far = { radius: CULL_FAR };
+    const farCast = { cast: true, radius: CULL_FAR };
+
     this._sets = {
       ledge: new InstSet('Ledges', this.g.ledge, this.mats.concrete),
-      cornice: new InstSet('Cornices', this.g.cornice, this.mats.concrete, { cast: true }),
-      column: new InstSet('Columns', this.g.column, this.mats.concrete, { cast: true }),
-      balcony: new InstSet('BalconySlabs', this.g.balcony, this.mats.concrete, { cast: true }),
+      cornice: new InstSet('Cornices', this.g.cornice, this.mats.concrete, farCast),
+      column: new InstSet('Columns', this.g.column, this.mats.concrete, farCast),
+      balcony: new InstSet('BalconySlabs', this.g.balcony, this.mats.concrete, farCast),
       railing: new InstSet('Railings', this.g.railing, this.mats.metal),
-      awning: new InstSet('Awnings', this.g.awning, this.mats.metal, { cast: true }),
+      awning: new InstSet('Awnings', this.g.awning, this.mats.metal, farCast),
       shutter: new InstSet('Shutters', this.g.shutter, this.mats.metal),
       ac: new InstSet('ACUnits', this.g.ac, this.mats.metal),
       dish: new InstSet('Dishes', this.g.dish, this.mats.metal),
-      tank: new InstSet('WaterTanks', this.g.tank, this.mats.metal, { cast: true }),
-      hvac: new InstSet('HVAC', this.g.hvac, this.mats.metal, { cast: true }),
+      tank: new InstSet('WaterTanks', this.g.tank, this.mats.metal, farCast),
+      hvac: new InstSet('HVAC', this.g.hvac, this.mats.metal, farCast),
       vent: new InstSet('Vents', this.g.vent, this.mats.metal),
-      bulkhead: new InstSet('RoofBulkheads', this.g.bulkhead, this.mats.concrete, { cast: true }),
-      escape: new InstSet('FireEscapes', this.g.escape, this.mats.metal),
+      bulkhead: new InstSet('RoofBulkheads', this.g.bulkhead, this.mats.concrete, farCast),
+      escape: new InstSet('FireEscapes', this.g.escape, this.mats.metal, far),
       pipe: new InstSet('Pipes', this.g.pipe, this.mats.metal),
       duct: new InstSet('Ducts', this.g.duct, this.mats.metal),
       door: new InstSet('Doors', this.g.door, this.mats.metal),
@@ -112,7 +128,7 @@ export class Facades extends System {
     this._decorateRoofs(city, rng);
     this._slingCables(city, rng);
 
-    for (const k of Object.keys(this._sets)) this._sets[k].build(this.group);
+    for (const k of Object.keys(this._sets)) this._sets[k].build(this.group, this._culler);
 
     if (!this.shopMb.empty) {
       const m = new THREE.Mesh(this.shopMb.build(), this.shopMat);
@@ -786,7 +802,14 @@ export class Facades extends System {
     }
   }
 
+  /** Runs before render, so the counts it sets apply to this frame's passes. */
+  lateUpdate(dt, ctx) {
+    this._culler?.update(ctx.camera.position);
+  }
+
   dispose() {
+    this._culler?.dispose();
+    this._culler = null;
     this.group?.traverse((o) => {
       if (o.isInstancedMesh) o.dispose?.();
     });

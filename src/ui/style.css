@@ -2319,6 +2319,180 @@ body.ui-open #viewport { cursor: default; }
 .pz-stats b { font-family: var(--display); font-size: calc(var(--u) * 14); font-weight: 600; color: var(--ice); }
 .pz-stats b.ok { color: var(--neon-lime); }
 
+/* --- graphics settings ------------------------------------------------ */
+
+/* One overlay, two pages: the list and the panel swap places. */
+.pz-settings { display: none; text-align: left; margin-bottom: calc(var(--u) * 30); }
+.pause.settings .pz-list { display: none; }
+.pause.settings .pz-settings { display: block; }
+
+.pz-sethead {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding-bottom: calc(var(--u) * 10);
+  margin-bottom: calc(var(--u) * 14);
+  border-bottom: 1px solid rgba(47, 243, 255, 0.16);
+  font-family: var(--mono);
+  font-size: calc(var(--u) * 8.6);
+  letter-spacing: 0.3em;
+  color: var(--ice-faint);
+}
+.pz-back {
+  font-family: var(--mono);
+  font-size: calc(var(--u) * 8);
+  letter-spacing: 0.26em;
+  color: var(--ice-dim);
+  background: rgba(8, 20, 30, 0.6);
+  border: 0;
+  padding: calc(var(--u) * 5) calc(var(--u) * 12);
+  cursor: pointer;
+  box-shadow: inset 0 0 0 1px rgba(47, 243, 255, 0.18);
+  transition: color 140ms, box-shadow 140ms;
+}
+.pz-back:hover { color: var(--ice); box-shadow: inset 0 0 0 1px rgba(47, 243, 255, 0.55); }
+
+.pz-setrow {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: calc(var(--u) * 16);
+  padding: calc(var(--u) * 10) 0;
+}
+.pz-setrow.col { flex-direction: column; align-items: stretch; gap: calc(var(--u) * 8); }
+.pz-setlabel {
+  display: flex;
+  flex-direction: column;
+  gap: calc(var(--u) * 3);
+  font-family: var(--display);
+  font-size: calc(var(--u) * 13);
+  font-weight: 600;
+  letter-spacing: 0.2em;
+  color: var(--ice-dim);
+}
+.pz-setlabel i {
+  font-style: normal;
+  font-family: var(--mono);
+  font-size: calc(var(--u) * 7.4);
+  letter-spacing: 0.22em;
+  color: var(--ice-faint);
+}
+
+.pz-fps { display: flex; align-items: baseline; gap: calc(var(--u) * 5); }
+.pz-fps b {
+  font-family: var(--display);
+  font-size: calc(var(--u) * 26);
+  font-weight: 700;
+  color: var(--ice);
+  font-variant-numeric: tabular-nums;
+}
+.pz-fps b.ok { color: var(--neon-lime); }
+.pz-fps b.bad { color: var(--neon-magenta); }
+.pz-fps span { font-family: var(--mono); font-size: calc(var(--u) * 7.6); letter-spacing: 0.24em; color: var(--ice-faint); }
+
+.pz-toggle {
+  display: flex;
+  align-items: center;
+  gap: calc(var(--u) * 8);
+  background: none;
+  border: 0;
+  cursor: pointer;
+  padding: 0;
+}
+.pz-toggle b {
+  width: calc(var(--u) * 38);
+  height: calc(var(--u) * 16);
+  background: rgba(8, 20, 30, 0.8);
+  box-shadow: inset 0 0 0 1px rgba(47, 243, 255, 0.22);
+  position: relative;
+  transition: box-shadow 160ms;
+}
+.pz-toggle b::after {
+  content: '';
+  position: absolute;
+  inset: calc(var(--u) * 3);
+  width: calc(var(--u) * 12);
+  background: var(--ice-faint);
+  transition: translate 160ms, background 160ms;
+}
+.pz-toggle.on b { box-shadow: inset 0 0 0 1px rgba(47, 243, 255, 0.65); }
+.pz-toggle.on b::after { translate: calc(var(--u) * 19) 0; background: var(--neon-lime); }
+.pz-toggle span {
+  font-family: var(--mono);
+  font-size: calc(var(--u) * 8.6);
+  letter-spacing: 0.26em;
+  color: var(--ice-dim);
+}
+
+.pz-tiers { display: grid; grid-template-columns: repeat(4, 1fr); gap: calc(var(--u) * 4); }
+.pz-tier {
+  display: flex;
+  flex-direction: column;
+  gap: calc(var(--u) * 3);
+  padding: calc(var(--u) * 9) calc(var(--u) * 8);
+  background: rgba(8, 20, 30, 0.5);
+  border: 0;
+  cursor: pointer;
+  text-align: left;
+  box-shadow: inset 0 0 0 1px rgba(47, 243, 255, 0.12);
+  transition: background 140ms, box-shadow 140ms;
+}
+.pz-tier span {
+  font-family: var(--display);
+  font-size: calc(var(--u) * 12);
+  font-weight: 600;
+  letter-spacing: 0.2em;
+  color: var(--ice-dim);
+}
+.pz-tier i {
+  font-style: normal;
+  font-family: var(--mono);
+  font-size: calc(var(--u) * 6.6);
+  letter-spacing: 0.14em;
+  color: var(--ice-faint);
+}
+.pz-tier:hover { background: rgba(20, 56, 74, 0.8); box-shadow: inset 0 0 0 1px rgba(47, 243, 255, 0.45); }
+.pz-tier.on { background: rgba(20, 56, 74, 0.9); box-shadow: inset 0 0 0 1px rgba(47, 243, 255, 0.8); }
+.pz-tier.on span { color: var(--ice); }
+
+.pz-diag {
+  margin-top: calc(var(--u) * 10);
+  padding-top: calc(var(--u) * 14);
+  border-top: 1px solid rgba(47, 243, 255, 0.16);
+  display: flex;
+  flex-direction: column;
+  gap: calc(var(--u) * 8);
+}
+/* While a probe runs, drop the scrim's full-screen backdrop blur. It only
+   exists because a menu is open, so leaving it on would charge every reading
+   for compositor work that never happens during gameplay. */
+.pause.probing .pz-scrim { backdrop-filter: none; -webkit-backdrop-filter: none; }
+
+.pz-probes { display: flex; gap: calc(var(--u) * 6); flex-wrap: wrap; }
+.pz-probe {
+  align-self: flex-start;
+  font-family: var(--mono);
+  font-size: calc(var(--u) * 8);
+  letter-spacing: 0.26em;
+  color: var(--ice-dim);
+  background: rgba(8, 20, 30, 0.6);
+  border: 0;
+  padding: calc(var(--u) * 7) calc(var(--u) * 14);
+  cursor: pointer;
+  box-shadow: inset 0 0 0 1px rgba(47, 243, 255, 0.18);
+  transition: color 140ms, box-shadow 140ms;
+}
+.pz-probe:hover { color: var(--ice); box-shadow: inset 0 0 0 1px rgba(47, 243, 255, 0.55); }
+.pz-probe.busy { color: var(--ice-faint); cursor: wait; }
+.pz-diagout {
+  font-family: var(--mono);
+  font-size: calc(var(--u) * 7.6);
+  letter-spacing: 0.16em;
+  line-height: 1.7;
+  color: var(--ice-faint);
+  word-break: break-word;
+}
+
 /* =====================================================================
    SCROLLBARS + RESPONSIVE
    ===================================================================== */

@@ -1,0 +1,33 @@
+{
+  "manifest": [
+    {
+      "settle": 14,
+      "name": "street",
+      "pos": [
+        0,
+        1.7,
+        30
+      ],
+      "look": [
+        0,
+        12,
+        -60
+      ],
+      "desc": "Eye-level street canyon looking down the main drag",
+      "file": "D:\\source\\cyberpunkish\\shots\\bootcheck\\street.png"
+    }
+  ],
+  "perf": {
+    "drawCalls": 298,
+    "triangles": 2484746,
+    "programs": 74,
+    "textures": 62,
+    "geometries": 138
+  },
+  "fps": null,
+  "renderInfo": {
+    "webgl2": true,
+    "maxAniso": 16,
+    "renderer": "ANGLE (AMD, AMD Radeon(TM) Vega 8 Graphics (0x000015D8) Direct3D11 vs_5_0 ps_5_0, D3D11)"
+  }
+}

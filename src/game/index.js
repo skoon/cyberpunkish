@@ -1,4 +1,5 @@
 import { Renderer } from '../engine/Renderer.js';
+import { PerfGuard } from '../engine/PerfGuard.js';
 import { Assets } from '../engine/Assets.js';
 import { Input } from '../engine/Input.js';
 import { Physics } from '../engine/Physics.js';
@@ -41,6 +42,7 @@ const SYSTEMS = [
   RPG,        // 70  stats, inventory, quests, dialogue
   HUD,        // 90  interface
   Audio,      // 95  procedural sound
+  PerfGuard,  // 99  frame-rate floor; steps quality down to stay playable
 ];
 
 export function registerGameSystems(engine) {

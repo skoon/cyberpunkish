@@ -278,13 +278,18 @@ export class Effects extends System {
 
   update(dt, ctx) {
     const weather = ctx.state?.weather ?? {};
+    // Two separate things: `rain` is what is falling, `wetness` is what has
+    // already landed. The road stays reflective through a lull, so easing the
+    // downpour must not dry it. `wetness` falls back to `rain` so a caller that
+    // only sets that still behaves as it always did.
     const rain = THREE.MathUtils.clamp(weather.rain ?? 0.85, 0, 1);
+    const wetness = THREE.MathUtils.clamp(weather.wetness ?? weather.rain ?? 0.85, 0, 1);
 
     // Wetness drives how mirror-like the road is and how much the surface moves.
     const u = this.ssr.uniforms;
-    u.get('intensity').value = 0.35 + rain * 0.85;
-    u.get('rippleAmount').value = 0.012 + rain * 0.055;
-    u.get('fresnelBase').value = 0.06 + rain * 0.1;
+    u.get('intensity').value = 0.35 + wetness * 0.85;
+    u.get('rippleAmount').value = 0.012 + wetness * 0.055;
+    u.get('fresnelBase').value = 0.06 + wetness * 0.1;
 
     // Keep the reflection's off-screen fallback locked to whatever Sky is
     // currently doing, so a time-of-day change carries into the road. Sky owns

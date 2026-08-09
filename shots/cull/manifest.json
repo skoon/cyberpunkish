@@ -1,0 +1,113 @@
+{
+  "manifest": [
+    {
+      "settle": 14,
+      "name": "street",
+      "pos": [
+        0,
+        1.7,
+        30
+      ],
+      "look": [
+        0,
+        12,
+        -60
+      ],
+      "desc": "Eye-level street canyon looking down the main drag",
+      "file": "D:\\source\\cyberpunkish\\shots\\cull\\street.png"
+    },
+    {
+      "settle": 14,
+      "name": "lookup",
+      "pos": [
+        8,
+        1.7,
+        8
+      ],
+      "look": [
+        40,
+        90,
+        -40
+      ],
+      "desc": "Looking up a tower face from the sidewalk",
+      "file": "D:\\source\\cyberpunkish\\shots\\cull\\lookup.png"
+    },
+    {
+      "settle": 14,
+      "name": "plaza",
+      "pos": [
+        0,
+        1.7,
+        0
+      ],
+      "look": [
+        60,
+        8,
+        60
+      ],
+      "desc": "Centre plaza, wide view across the open block",
+      "file": "D:\\source\\cyberpunkish\\shots\\cull\\plaza.png"
+    },
+    {
+      "settle": 14,
+      "name": "alley",
+      "pos": [
+        -52,
+        1.7,
+        -8
+      ],
+      "look": [
+        -52,
+        4,
+        -80
+      ],
+      "desc": "Tight alley between two blocks",
+      "file": "D:\\source\\cyberpunkish\\shots\\cull\\alley.png"
+    },
+    {
+      "settle": 14,
+      "name": "roof",
+      "pos": [
+        0,
+        78,
+        40
+      ],
+      "look": [
+        0,
+        30,
+        -80
+      ],
+      "desc": "Rooftop skyline overview",
+      "file": "D:\\source\\cyberpunkish\\shots\\cull\\roof.png"
+    },
+    {
+      "settle": 14,
+      "name": "ground",
+      "pos": [
+        0,
+        0.45,
+        18
+      ],
+      "look": [
+        0,
+        0.3,
+        -40
+      ],
+      "desc": "Near-ground shot to judge wet asphalt + reflections",
+      "file": "D:\\source\\cyberpunkish\\shots\\cull\\ground.png"
+    }
+  ],
+  "perf": {
+    "drawCalls": 314,
+    "triangles": 2514968,
+    "programs": 79,
+    "textures": 63,
+    "geometries": 146
+  },
+  "fps": null,
+  "renderInfo": {
+    "webgl2": true,
+    "maxAniso": 16,
+    "renderer": "ANGLE (AMD, AMD Radeon(TM) Vega 8 Graphics (0x000015D8) Direct3D11 vs_5_0 ps_5_0, D3D11)"
+  }
+}

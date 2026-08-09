@@ -1,4 +1,5 @@
 import { Engine } from './engine/Engine.js';
+import { loadGraphicsSettings } from './engine/PerfGuard.js';
 import { registerGameSystems, BOOT_STEPS } from './game/index.js';
 
 const canvas = document.getElementById('viewport');
@@ -19,6 +20,14 @@ engine.events.on('boot:progress', ({ label }) => {
 });
 
 async function boot_() {
+  // The saved preset has to be on the blackboard before any system initialises.
+  // Systems read `ctx.state.quality` during their own init — Renderer builds
+  // the post chain from it, Crowd sizes its entire pedestrian population from
+  // it — so applying it afterwards leaves them configured for a preset the
+  // player is not using, and costs a boot spent building what we then discard.
+  const saved = loadGraphicsSettings();
+  if (saved.quality) engine.ctx.state.quality = saved.quality;
+
   registerGameSystems(engine);
   await engine.init();
   bootBar.style.width = '100%';

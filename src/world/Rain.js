@@ -1038,8 +1038,29 @@ export class Weather extends System {
   /* -------------------------------------------------------------- */
 
   update(dt, ctx) {
-    const t = ctx.time.elapsed % 900;   // wrapped to keep float precision sane
     const w = ctx.state.weather ?? {};
+
+    // Master switch. Everything this system draws is alpha-blended overdraw —
+    // rain, splashes, mist, haze, light shafts, lens beading — so turning it
+    // off is the cheapest large saving available, and it is the first thing
+    // worth isolating when profiling. `visible = false` prunes the whole
+    // subtree, and dropping the lens amount to 0 idles the post effect.
+    // Street wetness is deliberately unaffected: that lives in `weather.wetness`
+    // and drives SSR from Effects.js, so the neon still smears on the asphalt.
+    if (w.enabled === false) {
+      if (this._weatherOn !== false) {
+        this._weatherOn = false;
+        this.group.visible = false;
+        this.lens.amount = 0;
+      }
+      return;
+    }
+    if (this._weatherOn === false) {
+      this._weatherOn = true;
+      this.group.visible = true;
+    }
+
+    const t = ctx.time.elapsed % 900;   // wrapped to keep float precision sane
     const rain = THREE.MathUtils.clamp(w.rain ?? 0, 0, 1);
     const fogAmt = THREE.MathUtils.clamp(w.fog ?? 0, 0, 1);
     const windAmt = THREE.MathUtils.clamp(w.wind ?? 0, 0, 1);

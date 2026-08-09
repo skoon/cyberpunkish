@@ -453,11 +453,20 @@ export class Menus {
   dispose() { this.root.remove(); }
 }
 
+/** Presets, cheapest first — mirrors QUALITY_ORDER in the engine. */
+const QUALITY_TIERS = [
+  { id: 'low', label: 'LOW', note: 'NO SSR / SSAO / DOF' },
+  { id: 'medium', label: 'MEDIUM', note: 'SSR + SSAO, NO DOF' },
+  { id: 'high', label: 'HIGH', note: 'FULL CHAIN' },
+  { id: 'ultra', label: 'ULTRA', note: 'FULL CHAIN + MSAA' },
+];
+
 /** Pause overlay — deliberately sparse next to the density of the other menus. */
 export class PauseMenu {
   constructor(parent, hud) {
     this.hud = hud;
     this.open = false;
+    this.page = 'root';
     this.root = el('div', 'pause', { parent });
     this.root.innerHTML = `
       <div class="pz-scrim"></div>
@@ -472,6 +481,43 @@ export class PauseMenu {
           <li data-act="settings"><span>SETTINGS</span><u></u></li>
           <li data-act="quit" class="danger"><span>DISCONNECT</span><u></u></li>
         </ul>
+        <div class="pz-settings">
+          <div class="pz-sethead">
+            <span>OPTICS // RENDER PIPELINE</span>
+            <button type="button" class="pz-back" data-act="back">BACK</button>
+          </div>
+
+          <div class="pz-setrow">
+            <div class="pz-setlabel">FRAME RATE<i>MEDIAN, TARGET ${'30'}</i></div>
+            <div class="pz-fps"><b class="pz-fpsval">--</b><span>FPS</span></div>
+          </div>
+
+          <div class="pz-setrow">
+            <div class="pz-setlabel">ADAPTIVE QUALITY<i>DROPS PRESET TO HOLD THE TARGET</i></div>
+            <button type="button" class="pz-toggle" data-act="adaptive"><b></b><span>ON</span></button>
+          </div>
+
+          <div class="pz-setrow">
+            <div class="pz-setlabel">WEATHER<i>RAIN, MIST, HAZE, SHAFTS — WET STREETS STAY EITHER WAY</i></div>
+            <button type="button" class="pz-toggle" data-act="weather"><b></b><span>ON</span></button>
+          </div>
+
+          <div class="pz-setrow col">
+            <div class="pz-setlabel">PRESET<i>SETS THE CEILING — ADAPTIVE ONLY LOWERS IT</i></div>
+            <div class="pz-tiers"></div>
+          </div>
+
+          <div class="pz-diag">
+            <div class="pz-setlabel">FRAME BREAKDOWN<i>MEASURES THIS MACHINE, ~2s EACH</i></div>
+            <div class="pz-probes">
+              <button type="button" class="pz-probe" data-act="probe">SHADOWS VS POST</button>
+              <button type="button" class="pz-probe" data-act="probeEffects">PER-EFFECT COST</button>
+              <button type="button" class="pz-probe" data-act="probeCpu">CPU BY SYSTEM</button>
+            </div>
+            <div class="pz-diagout">IDLE</div>
+          </div>
+        </div>
+
         <div class="pz-stats">
           <div><span>SESSION</span><b class="pz-time">00:00:00</b></div>
           <div><span>DISTRICT</span><b>KABUKI // NIGHT SECTOR</b></div>
@@ -481,19 +527,52 @@ export class PauseMenu {
       </div>`;
     this.timeEl = this.root.querySelector('.pz-time');
     this.clockEl = this.root.querySelector('.pz-clock');
+    this.fpsEl = this.root.querySelector('.pz-fpsval');
+    this.toggleEl = this.root.querySelector('[data-act="adaptive"]');
+    this.weatherEl = this.root.querySelector('[data-act="weather"]');
+    this.tiersEl = this.root.querySelector('.pz-tiers');
+    this.diagEl = this.root.querySelector('.pz-diagout');
+    this.probeEls = [...this.root.querySelectorAll('.pz-probe')];
+
+    for (const t of QUALITY_TIERS) {
+      const b = el('button', 'pz-tier', { parent: this.tiersEl });
+      b.type = 'button';
+      b.dataset.tier = t.id;
+      b.innerHTML = `<span>${t.label}</span><i>${t.note}</i>`;
+      b.addEventListener('click', () => this.hud.onGraphicsAction('quality', t.id));
+      t.node = b;
+    }
+
     this.root.querySelector('.pz-list').addEventListener('click', (e) => {
       const li = e.target.closest('li');
       if (li) this.hud.onPauseAction(li.dataset.act);
     });
+    this.root.querySelector('.pz-settings').addEventListener('click', (e) => {
+      const act = e.target.closest('[data-act]')?.dataset.act;
+      if (act === 'back') this.setPage('root');
+      else if (act === 'adaptive') this.hud.onGraphicsAction('adaptive');
+      else if (act === 'weather') this.hud.onGraphicsAction('weather');
+      else if (act === 'probe') this.hud.onGraphicsAction('probe');
+      else if (act === 'probeEffects') this.hud.onGraphicsAction('probeEffects');
+      else if (act === 'probeCpu') this.hud.onGraphicsAction('probeCpu');
+    });
+  }
+
+  /** 'root' shows the menu list, 'settings' the graphics panel. */
+  setPage(page) {
+    this.page = page;
+    setClass(this.root, 'settings', page === 'settings');
   }
 
   show(ctx) {
     this.open = true;
+    this.setPage('root');
     setClass(this.root, 'on', true);
     const tod = ctx?.state?.timeOfDay ?? 21.5;
     const hh = Math.floor(tod) % 24;
     const mm = Math.floor((tod % 1) * 60);
     setText(this.clockEl, `${String(hh).padStart(2, '0')}:${String(mm).padStart(2, '0')}`);
+    this.syncGraphics(ctx);
   }
 
   hide() {
@@ -501,13 +580,45 @@ export class PauseMenu {
     setClass(this.root, 'on', false);
   }
 
-  update(elapsed) {
+  /** Reflect engine state into the panel; safe to call every frame. */
+  syncGraphics(ctx) {
+    const state = ctx?.state ?? {};
+    const fps = state.fps ?? 0;
+    setText(this.fpsEl, fps > 0 ? String(Math.round(fps)) : '--');
+    // Colour the readout against the target so the problem is legible at a glance.
+    setClass(this.fpsEl, 'bad', fps > 0 && fps < 30);
+    setClass(this.fpsEl, 'ok', fps >= 30);
+
+    const adaptive = state.adaptiveQuality !== false;
+    setClass(this.toggleEl, 'on', adaptive);
+    setText(this.toggleEl.querySelector('span'), adaptive ? 'ON' : 'OFF');
+
+    const weather = state.weather?.enabled !== false;
+    setClass(this.weatherEl, 'on', weather);
+    setText(this.weatherEl.querySelector('span'), weather ? 'ON' : 'OFF');
+
+    for (const t of QUALITY_TIERS) setClass(t.node, 'on', state.quality === t.id);
+  }
+
+  /**
+   * Result line from the frame-breakdown probes. `busy` also strips the
+   * scrim's backdrop blur, so a reading is not charged for compositing that
+   * only happens because this menu is open.
+   */
+  setDiagnostic(text, busy = false) {
+    setText(this.diagEl, text);
+    setClass(this.root, 'probing', busy);
+    for (const b of this.probeEls) setClass(b, 'busy', busy);
+  }
+
+  update(elapsed, ctx) {
     if (!this.open) return;
     const t = Math.max(0, elapsed | 0);
     const h = String((t / 3600) | 0).padStart(2, '0');
     const m = String(((t / 60) | 0) % 60).padStart(2, '0');
     const s = String(t % 60).padStart(2, '0');
     setText(this.timeEl, `${h}:${m}:${s}`);
+    if (this.page === 'settings') this.syncGraphics(ctx);
   }
 
   dispose() { this.root.remove(); }

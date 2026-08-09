@@ -39,6 +39,14 @@ export class Engine {
     this.paused = false;
     this._rafId = 0;
 
+    // Per-system CPU profiling. Off by default; the loop is branch-free when
+    // off so shipped frames pay nothing for it.
+    this.profile = false;
+    /** @type {Map<string, number>} smoothed ms per system id */
+    this.profileMs = new Map();
+    /** @type {Map<string, number>} this frame's raw accumulation */
+    this._profileAcc = new Map();
+
     /** Shared context handed to every system. */
     this.ctx = {
       engine: this,
@@ -54,7 +62,15 @@ export class Engine {
         paused: false,
         inMenu: false,
         timeOfDay: 21.5, // 24h clock, drives sky + lighting
-        weather: { rain: 0.85, fog: 0.6, wind: 0.35 },
+        // `enabled` is the master switch for everything the Weather system
+        // draws (rain, splashes, mist, haze, shafts, lens beading). Off while
+        // we chase the frame budget — it is pure alpha overdraw. `wetness` is
+        // not part of it, so the streets stay wet and neon still smears.
+        //
+        // `rain` is how hard it is coming down; `wetness` is how wet the city
+        // already is. Deliberately separate: the road stays mirror-bright
+        // through a lull, so easing the downpour must not dry it.
+        weather: { enabled: false, rain: 0.45, wetness: 0.85, fog: 0.6, wind: 0.35 },
       },
     };
 
@@ -104,6 +120,37 @@ export class Engine {
     cancelAnimationFrame(this._rafId);
   }
 
+  /**
+   * Call one system hook, timing it when profiling is on.
+   *
+   * Off by default and branch-free when off, so shipped frames pay nothing. A
+   * system's cost is the sum of its hooks across the frame — `fixedUpdate` can
+   * run several times per frame, and that repetition is exactly the kind of
+   * cost worth seeing.
+   */
+  _run(system, hook, dt, ctx) {
+    if (!this.profile) { system[hook](dt, ctx); return; }
+    const t0 = performance.now();
+    system[hook](dt, ctx);
+    const id = system.constructor.id ?? 'unknown';
+    this._profileAcc.set(id, (this._profileAcc.get(id) ?? 0) + (performance.now() - t0));
+  }
+
+  /** Exponential smoothing, so a single hitch does not dominate the readout. */
+  _blend(id, ms) {
+    const prev = this.profileMs.get(id);
+    this.profileMs.set(id, prev === undefined ? ms : prev + (ms - prev) * 0.2);
+  }
+
+  _commitProfile() {
+    for (const [id, ms] of this._profileAcc) this._blend(id, ms);
+  }
+
+  /** Per-system CPU cost in ms, worst first. Only populated while profiling. */
+  profileReport() {
+    return [...this.profileMs.entries()].sort((a, b) => b[1] - a[1]);
+  }
+
   _loop(nowMs) {
     if (!this.running) return;
     this._rafId = requestAnimationFrame(this._loop);
@@ -113,21 +160,31 @@ export class Engine {
     const dt = this.time.delta;
 
     if (!this.paused) {
+      if (this.profile) this._profileAcc.clear();
       for (let i = 0; i < steps; i++) {
         for (const s of this.systems) {
-          if (s.enabled && s.fixedUpdate) s.fixedUpdate(FIXED_STEP, ctx);
+          if (s.enabled && s.fixedUpdate) this._run(s, 'fixedUpdate', FIXED_STEP, ctx);
         }
       }
       for (const s of this.systems) {
-        if (s.enabled && s.update) s.update(dt, ctx);
+        if (s.enabled && s.update) this._run(s, 'update', dt, ctx);
       }
       for (const s of this.systems) {
-        if (s.enabled && s.lateUpdate) s.lateUpdate(dt, ctx);
+        if (s.enabled && s.lateUpdate) this._run(s, 'lateUpdate', dt, ctx);
       }
+      if (this.profile) this._commitProfile();
     }
 
     const renderer = this.sys.renderer;
-    if (renderer?.render) renderer.render(dt, ctx);
+    if (renderer?.render) {
+      if (this.profile) {
+        const t0 = performance.now();
+        renderer.render(dt, ctx);
+        this._blend('render', performance.now() - t0);
+      } else {
+        renderer.render(dt, ctx);
+      }
+    }
 
     // Runs after everything, including render, so per-frame input edges stay
     // readable for the whole frame no matter what order a system runs in.
