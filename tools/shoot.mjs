@@ -11,8 +11,8 @@
 import { chromium } from 'playwright';
 import { mkdir, writeFile, rm } from 'node:fs/promises';
 import path from 'node:path';
-import { spawn } from 'node:child_process';
 import process from 'node:process';
+import { startVite, waitForServer } from './_devserver.mjs';
 
 const argv = process.argv.slice(2);
 const arg = (name, def) => {
@@ -45,31 +45,14 @@ const SHOTS = [
   { name: 'ground', pos: [0, 0.45, 18],  look: [0, 0.3, -40], desc: 'Near-ground shot to judge wet asphalt + reflections' },
 ].map((s) => ({ settle: SETTLE, ...s }));
 
-async function waitForServer(url, timeoutMs = 60000) {
-  const deadline = Date.now() + timeoutMs;
-  while (Date.now() < deadline) {
-    try {
-      const res = await fetch(url);
-      if (res.ok) return true;
-    } catch { /* not up yet */ }
-    await new Promise((r) => setTimeout(r, 300));
-  }
-  throw new Error(`dev server never came up at ${url}`);
-}
-
 async function main() {
   await rm(OUT, { recursive: true, force: true });
   await mkdir(OUT, { recursive: true });
 
-  const server = spawn(
-    process.platform === 'win32' ? 'npx.cmd' : 'npx',
-    ['vite', '--port', String(PORT), '--host', '127.0.0.1', '--strictPort'],
-    { stdio: 'pipe', shell: process.platform === 'win32' },
-  );
-  server.stdout.on('data', () => {});
-  server.stderr.on('data', (d) => process.stderr.write(`[vite] ${d}`));
+  const { stop: stopServer, url } = startVite(PORT, {
+    onStderr: (d) => process.stderr.write(`[vite] ${d}`),
+  });
 
-  const url = `http://127.0.0.1:${PORT}/`;
   const logs = [];
   let browser;
   try {
@@ -202,14 +185,7 @@ async function main() {
     }
   } finally {
     await browser?.close();
-    server.kill();
-    // On Windows npx spawns Vite under a shell; killing the shell leaves the
-    // grandchild holding our stdio pipes, so node would never exit. Kill the
-    // whole tree, then force-exit rather than waiting on the pipes.
-    if (process.platform === 'win32' && server.pid) {
-      try { spawn('taskkill', ['/pid', String(server.pid), '/T', '/F'], { stdio: 'ignore' }); } catch {}
-    }
-    setTimeout(() => process.exit(process.exitCode ?? 0), 500).unref();
+    stopServer();
   }
 }
 

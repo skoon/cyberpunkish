@@ -8,6 +8,7 @@ import { InstanceCuller, CULL_NEAR, CULL_FAR } from './InstanceCull.js';
 
 const YAXIS = new THREE.Vector3(0, 1, 0);
 const WHITE = [1, 1, 1];
+const _viewProj = new THREE.Matrix4();
 
 /** Give a geometry the vertex-colour attribute the shared materials expect. */
 function withColor(geo, r = 1, g = 1, b = 1) {
@@ -27,6 +28,7 @@ class InstSet {
     this.name = name; this.geo = geo; this.mat = mat; this.cast = cast;
     this.radius = radius;
     this.m = []; this.c = []; this.p = [];
+    this.maxScale = 0;
   }
   push(matrix, col = WHITE) {
     this.m.push(matrix.clone());
@@ -34,6 +36,14 @@ class InstSet {
     // Translation column of the composed matrix — the culler's centre.
     const e = matrix.elements;
     this.p.push(e[12], e[13], e[14]);
+    // Longest basis column is the largest axis scale, which is what the frustum
+    // bound has to cover — the base geometry alone would understate the set.
+    this.maxScale = Math.max(
+      this.maxScale,
+      Math.hypot(e[0], e[1], e[2]),
+      Math.hypot(e[4], e[5], e[6]),
+      Math.hypot(e[8], e[9], e[10]),
+    );
   }
   build(group, culler) {
     if (!this.m.length) return null;
@@ -50,7 +60,11 @@ class InstSet {
     im.name = this.name;
     im.computeBoundingSphere();
     group.add(im);
-    culler?.add(im, new Float32Array(this.p), { radius: this.radius });
+    if (!this.geo.boundingSphere) this.geo.computeBoundingSphere();
+    culler?.add(im, new Float32Array(this.p), {
+      radius: this.radius,
+      cullRadius: this.geo.boundingSphere.radius * this.maxScale,
+    });
     return im;
   }
 }
@@ -804,7 +818,13 @@ export class Facades extends System {
 
   /** Runs before render, so the counts it sets apply to this frame's passes. */
   lateUpdate(dt, ctx) {
-    this._culler?.update(ctx.camera.position);
+    if (!this._culler) return;
+    const cam = ctx.camera;
+    // Refresh first: three.js only updates matrixWorldInverse inside render(),
+    // which has not run yet this frame.
+    cam.updateMatrixWorld();
+    _viewProj.multiplyMatrices(cam.projectionMatrix, cam.matrixWorldInverse);
+    this._culler.update(cam.position, _viewProj.elements);
   }
 
   dispose() {

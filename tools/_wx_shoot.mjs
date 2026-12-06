@@ -10,8 +10,8 @@
 import { chromium } from 'playwright';
 import { mkdir, writeFile, rm } from 'node:fs/promises';
 import path from 'node:path';
-import { spawn } from 'node:child_process';
 import process from 'node:process';
+import { startVite, waitForServer } from './_devserver.mjs';
 
 const argv = process.argv.slice(2);
 const arg = (name, def) => {
@@ -39,26 +39,14 @@ const SHOTS = [
   { name: 'ground', pos: [0, 0.45, 18], look: [0, 0.3, -40] },
 ].map((s) => ({ settle: SETTLE, ...s }));
 
-async function waitForServer(url, timeoutMs = 60000) {
-  const deadline = Date.now() + timeoutMs;
-  while (Date.now() < deadline) {
-    try { if ((await fetch(url)).ok) return true; } catch { /* not up */ }
-    await new Promise((r) => setTimeout(r, 300));
-  }
-  throw new Error(`dev server never came up at ${url}`);
-}
-
 async function main() {
   await rm(OUT, { recursive: true, force: true });
   await mkdir(OUT, { recursive: true });
 
-  const server = REUSE ? null : spawn(
-    process.platform === 'win32' ? 'npx.cmd' : 'npx',
-    ['vite', '--port', String(PORT), '--host', '127.0.0.1', '--strictPort'],
-    { stdio: 'pipe', shell: process.platform === 'win32' },
-  );
-  server?.stdout.on('data', () => {});
-  server?.stderr.on('data', () => {});
+  // --reuse attaches to a server someone else is running, so it must not be
+  // started here and must not be stopped on the way out.
+  const started = REUSE ? null : startVite(PORT);
+  const stopServer = started?.stop ?? (() => {});
 
   const url = `http://127.0.0.1:${PORT}/`;
   const logs = [];
@@ -128,11 +116,7 @@ async function main() {
     }
   } finally {
     await browser?.close();
-    server?.kill();
-    if (process.platform === 'win32' && server?.pid) {
-      try { spawn('taskkill', ['/pid', String(server.pid), '/T', '/F'], { stdio: 'ignore' }); } catch { /* gone */ }
-    }
-    setTimeout(() => process.exit(process.exitCode ?? 0), 500).unref();
+    stopServer();
   }
 }
 

@@ -16,6 +16,13 @@ const _quat = new THREE.Quaternion();
 const _euler = new THREE.Euler(0, 0, 0, 'YXZ');
 const _pos = new THREE.Vector3();
 const _scl = new THREE.Vector3();
+const _viewProj = new THREE.Matrix4();
+
+/** Bounding-sphere radius of a base geometry, at the largest scale it is instanced at. */
+function cullRadiusOf(geo, maxScale) {
+  if (!geo.boundingSphere) geo.computeBoundingSphere();
+  return geo.boundingSphere.radius * maxScale;
+}
 
 /** Outward normal + tangent for each of the four sides of a city block. */
 const SIDES = [
@@ -1462,6 +1469,7 @@ export class Props extends System {
       mesh.receiveShadow = false;
       mesh.renderOrder = wall ? 2 : 1;
       const centres = new Float32Array(list.length * 3);
+      let maxScale = 0;
       for (let i = 0; i < list.length; i++) {
         const it = list[i];
         _euler.set(wall ? 0 : -Math.PI / 2, it.ry ?? 0, it.rz ?? 0, 'YXZ');
@@ -1473,12 +1481,16 @@ export class Props extends System {
         centres[i * 3] = it.x;
         centres[i * 3 + 1] = it.y;
         centres[i * 3 + 2] = it.z;
+        maxScale = Math.max(maxScale, _scl.x, _scl.y);
       }
       mesh.instanceMatrix.needsUpdate = true;
       this.group.add(mesh);
       this.meshes.push(mesh);
       // Decals are flat and unreadable at range, so they take the same radius.
-      this._culler.add(mesh, centres, { radius: CULL_NEAR });
+      this._culler.add(mesh, centres, {
+        radius: CULL_NEAR,
+        cullRadius: cullRadiusOf(geo, maxScale),
+      });
       this.instanceCount += list.length;
       return mesh;
     };
@@ -1498,6 +1510,7 @@ export class Props extends System {
       mesh.castShadow = !!kit.cast;
       mesh.receiveShadow = true;
       const centres = new Float32Array(list.length * 3);
+      let maxScale = 0;
       for (let i = 0; i < list.length; i++) {
         const it = list[i];
         _euler.set(0, it.ry ?? 0, 0, 'YXZ');
@@ -1510,11 +1523,15 @@ export class Props extends System {
         centres[i * 3] = it.x;
         centres[i * 3 + 1] = it.y;
         centres[i * 3 + 2] = it.z;
+        if (s > maxScale) maxScale = s;
       }
       mesh.instanceMatrix.needsUpdate = true;
       this.group.add(mesh);
       this.meshes.push(mesh);
-      this._culler.add(mesh, centres, { radius: CULL_NEAR });
+      this._culler.add(mesh, centres, {
+        radius: CULL_NEAR,
+        cullRadius: cullRadiusOf(kit.geo, maxScale),
+      });
       this.instanceCount += list.length;
     }
   }
@@ -1532,7 +1549,11 @@ export class Props extends System {
       pts.push(new THREE.Vector3(x, y, z));
     }
     const curve = new THREE.CatmullRomCurve3(pts);
-    parts.push(part(new THREE.TubeGeometry(curve, 8, radius, 4, false), hex, {
+    // 4x3 rather than 8x4: 24 triangles a cable instead of 64. These are 2-3cm
+    // tubes that are sub-pixel at any real distance, and the merged `prop:cables`
+    // mesh was the heaviest single thing in the scene at 82K triangles. Four
+    // segments still reads the catenary sag, which is the whole point of them.
+    parts.push(part(new THREE.TubeGeometry(curve, 4, radius, 3, false), hex, {
       rough: 0.5, metal: 0.25, uv: 1,
     }));
   }
@@ -1849,7 +1870,12 @@ export class Props extends System {
   /** Runs before render, so the counts it sets apply to this frame's passes. */
   lateUpdate(dt, ctx) {
     if (!this.built) return;
-    this._culler.update(ctx.camera.position);
+    const cam = ctx.camera;
+    // Refresh first: three.js only updates matrixWorldInverse inside render(),
+    // which has not run yet this frame.
+    cam.updateMatrixWorld();
+    _viewProj.multiplyMatrices(cam.projectionMatrix, cam.matrixWorldInverse);
+    this._culler.update(cam.position, _viewProj.elements);
   }
 
   _updateSteam(dt, ctx) {

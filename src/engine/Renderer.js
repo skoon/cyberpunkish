@@ -53,17 +53,26 @@ export const QUALITY = {
     lensTaps: 5,
     aa: 'fxaa',
   },
+  // `medium` is the 30fps tier on integrated hardware. SSAO and SSR are both
+  // off, and that is the point: `NormalPass` is enabled by `ssao || ssr` and is
+  // a *whole extra submission of the scene*. Measured at 1600x900, medium
+  // submitted 1,343,732 triangles against low's 745,382 for the same geometry —
+  // 80% more frame for a 7% bigger scene, and 385 draw calls against 220.
+  //
+  // Bringing SSR back here means reconstructing view normals from the depth
+  // buffer inside SSREffect so the NormalPass is not needed at all. Until then
+  // screen-space reflection stays a `high` feature.
   medium: {
     msaa: 0,
-    ssao: true,
+    ssao: false,
     shadowMap: 2048,
     pixelRatio: 0.8,
     bloomRes: KernelSize.LARGE,
     bloomLevels: 7,
     bloomRadius: 0.78,
-    ssr: true,
-    ssrSteps: 14,
-    ssrRefine: 3,
+    ssr: false,
+    ssrSteps: 0,
+    ssrRefine: 0,
     ssrBlur: 0,
     dof: false,
     motionBlur: true,

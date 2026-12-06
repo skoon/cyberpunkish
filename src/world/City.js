@@ -985,13 +985,19 @@ export class City extends System {
   /* ---------------------------------------------------------------- */
 
   _buildBuildings(ctx, rng) {
-    // Four spatial chunks so the merged geometry can still be frustum-culled
-    // without paying a draw call per building.
-    const CH = 4;
+    // One chunk per block cell, so three.js can frustum-cull the massing by
+    // each mesh's own bounding sphere without paying a draw call per building.
+    //
+    // This was four map quadrants, which could not cull anything: the map is
+    // GRID*CELL = 434m across, so a quadrant is a ~217m box and a street-level
+    // frustum reaching 170m intersects two to four of them. All four always
+    // drew — 249K triangles of massing, every frame, most of it behind the
+    // player. A cell is 62m, which the frustum actually rejects.
+    const CH = GRID * GRID;
     const conc = Array.from({ length: CH }, () => new MeshBuilder());
     const glass = Array.from({ length: CH }, () => new MeshBuilder());
-    const mid = GRID * CELL / 2 + BASE;
-    const chunkOf = (x, z) => (x > mid ? 1 : 0) + (z > mid ? 2 : 0);
+    const cellIndex = (v) => Math.min(GRID - 1, Math.max(0, Math.floor((v - BASE) / CELL)));
+    const chunkOf = (x, z) => cellIndex(z) * GRID + cellIndex(x);
 
     for (let bi = 0; bi < this.buildings.length; bi++) {
       const b = this.buildings[bi];

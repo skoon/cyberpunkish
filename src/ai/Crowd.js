@@ -38,7 +38,12 @@ const STATE_IDLE = 0;
 const STATE_WALK = 1;
 const STATE_HURRY = 2;
 
-const QUALITY_COUNT = { low: 120, medium: 220, high: 320, ultra: 400 };
+// Crowd is the most expensive CPU system after `render` — 7.0ms of a 33.3ms
+// frame budget at the old low count, plus ~410 triangles a head. `low` and
+// `medium` are cut to hold 30fps on integrated hardware; `high` and `ultra`
+// keep the denser street. The spawn band below is deliberately left alone:
+// CULL_RADIUS must stay above SPAWN_MAX or peds recycle the frame they spawn.
+const QUALITY_COUNT = { low: 60, medium: 110, high: 320, ultra: 400 };
 
 const LOD_NEAR = 42;
 const LOD_MID = 92;

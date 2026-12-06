@@ -15,8 +15,8 @@
 import { chromium } from 'playwright';
 import { mkdir, writeFile, rm } from 'node:fs/promises';
 import path from 'node:path';
-import { spawn } from 'node:child_process';
 import process from 'node:process';
+import { startVite, waitForServer } from './_devserver.mjs';
 
 const argv = process.argv.slice(2);
 const arg = (name, def) => {
@@ -56,32 +56,19 @@ const SHOTS = [
   { name: 'impacts', weapon: 1, hold: ['mouse:left'], wait: 90, sweep: true, tail: 8 },
 ];
 
-async function waitForServer(url, timeoutMs = 90000) {
-  const deadline = Date.now() + timeoutMs;
-  while (Date.now() < deadline) {
-    try { if ((await fetch(url)).ok) return true; } catch { /* not up */ }
-    await new Promise((r) => setTimeout(r, 300));
-  }
-  throw new Error(`dev server never came up at ${url}`);
-}
-
 async function main() {
   await rm(OUT, { recursive: true, force: true });
   await mkdir(OUT, { recursive: true });
 
-  const server = spawn(
-    process.platform === 'win32' ? 'npx.cmd' : 'npx',
-    ['vite', '--port', String(PORT), '--host', '127.0.0.1', '--strictPort'],
-    { stdio: 'pipe', shell: process.platform === 'win32' },
-  );
-  server.stdout.on('data', () => {});
-  server.stderr.on('data', (d) => process.stderr.write(`[vite] ${d}`));
+  const { stop: stopServer } = startVite(PORT, {
+    onStderr: (d) => process.stderr.write(`[vite] ${d}`),
+  });
 
   const base = `http://127.0.0.1:${PORT}`;
   const logs = [];
   let browser;
   try {
-    await waitForServer(`${base}/`);
+    await waitForServer(`${base}/`, 90000);
     browser = await chromium.launch({
       args: [
         '--use-angle=d3d11',
@@ -247,11 +234,7 @@ async function main() {
     }
   } finally {
     await browser?.close();
-    server.kill();
-    if (process.platform === 'win32' && server.pid) {
-      try { spawn('taskkill', ['/pid', String(server.pid), '/T', '/F'], { stdio: 'ignore' }); } catch { /* gone */ }
-    }
-    setTimeout(() => process.exit(process.exitCode ?? 0), 500).unref();
+    stopServer();
   }
 }
 

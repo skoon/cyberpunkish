@@ -14,8 +14,8 @@
  * shaped audio and the console stayed clean.
  */
 import { chromium } from 'playwright';
-import { spawn } from 'node:child_process';
 import process from 'node:process';
+import { startVite, waitForServer } from './_devserver.mjs';
 
 const portArg = process.argv.indexOf('--port');
 const PORT = portArg >= 0 ? Number(process.argv[portArg + 1]) : 5220;
@@ -116,18 +116,10 @@ const LIVE_EVENTS = [
 
 /* ------------------------------------------------------------------ */
 
-const server = spawn(
-  process.platform === 'win32' ? 'npx.cmd' : 'npx',
-  ['vite', '--port', String(PORT), '--host', '127.0.0.1', '--strictPort'],
-  { stdio: 'pipe', shell: process.platform === 'win32' },
-);
-server.stderr.on('data', (d) => { if (VERBOSE) process.stderr.write(`[vite] ${d}`); });
-
-const url = `http://127.0.0.1:${PORT}/`;
-for (let i = 0; i < 240; i++) {
-  try { if ((await fetch(url)).ok) break; } catch { /* not up yet */ }
-  await new Promise((r) => setTimeout(r, 250));
-}
+const { stop: stopServer, url } = startVite(PORT, {
+  onStderr: (d) => { if (VERBOSE) process.stderr.write(`[vite] ${d}`); },
+});
+await waitForServer(url);
 
 const args = GPU
   ? ['--use-angle=d3d11', '--ignore-gpu-blocklist']
@@ -154,7 +146,7 @@ await page.waitForFunction(() => window.__READY__ === true || window.__BOOT_ERRO
 const bootErr = await page.evaluate(() => window.__BOOT_ERROR__ ?? null);
 if (bootErr) {
   console.log(`BOOT ERROR:\n${bootErr}`);
-  await browser.close(); server.kill(); process.exit(1);
+  await browser.close(); stopServer(); process.exit(1);
 }
 
 /* --- 1. locked state ------------------------------------------------ */
@@ -386,5 +378,5 @@ if (consoleErrors.length) failures += consoleErrors.length;
 console.log(`\n=== ${failures === 0 ? 'ALL CHECKS PASSED' : `${failures} FAILURE(S)`} ===========================================\n`);
 
 await browser.close();
-server.kill();
+stopServer();
 process.exit(failures === 0 ? 0 : 1);

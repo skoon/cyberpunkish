@@ -116,10 +116,27 @@ readings taken under different presets without knowing it.
 
 ## 6. Known problems
 
-- **The `@rolldown/binding-win32-x64-msvc` package keeps disappearing.**
-  Symptom: `Cannot find module './rolldown-binding.win32-x64-msvc.node'`, dev
-  server and harness both dead. Fix: `npm install` (~30s). Happened four times
-  in one session. Lockfile and npm config are both correct; cause unidentified.
+- ~~**The `@rolldown/binding-win32-x64-msvc` package keeps disappearing.**~~
+  **Cause found 2026-08-09: npm was being run from WSL.** That binding is an
+  optional dependency gated on platform. npm under WSL resolves optional deps
+  for `linux-x64`, so it *removes* the win32 binding and installs
+  `@rolldown/binding-linux-x64-gnu`; the next Windows-side dev server then dies
+  with `Cannot find module './rolldown-binding.win32-x64-msvc.node'`. A Windows
+  `npm install` swaps it back — which is why the fix always "worked" and the
+  problem always returned. **Run npm and the harness from Windows only.**
+  Editing and git from WSL are fine. (Building on `/mnt/d` from WSL is also very
+  slow, and the harness needs Windows for `npx`/d3d11 ANGLE anyway.)
+
+- **Leaked dev servers, fixed 2026-08-09.** Every harness tool spawned vite via
+  `npx.cmd` with `shell: true`, so `server.kill()` killed the cmd.exe wrapper and
+  left vite running — they accumulated across sessions. An orphaned vite holds
+  rolldown's binding as a mapped DLL, which Windows will not let npm unlink; from
+  WSL that surfaces as `EIO: i/o error, unlink ...`, which reads like disk
+  corruption rather than a lock. All nine tools now go through
+  `tools/_devserver.mjs`, which spawns node directly (no shell, so `kill()`
+  lands) and registers exit/SIGINT/SIGTERM hooks so a tool killed from outside
+  still takes its server with it. If you ever see the EIO again, look for stray
+  `node.exe` processes running `vite.js` before anything else.
 - **The hardware throttles.** Frame rate fell ~40% over 24 seconds of sustained
   load with every counter flat. Take readings back-to-back after a reload.
 - **Rapier deprecation warning** on boot. Not our bug — `rapier3d-compat`'s own

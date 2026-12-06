@@ -1,18 +1,19 @@
 /**
- * Unit tests for the instanced-detail distance culler.
+ * Unit tests for the instanced-detail distance + frustum culler.
  *
  *   node --test tests/instancecull.test.mjs
  *
  * InstanceCull.js deliberately imports nothing from three.js — it only touches
- * typed arrays and a `{x, y, z}` camera — so the meshes here are plain stand-ins
- * with the same shape three.js gives an InstancedMesh.
+ * typed arrays, a `{x, y, z}` camera and a flat 16-float view-projection matrix
+ * — so the meshes here are plain stand-ins with the same shape three.js gives
+ * an InstancedMesh, and the matrices are composed arithmetically below.
  */
 
 import test from 'node:test';
 import assert from 'node:assert/strict';
 
 import {
-  InstanceCuller, REPACK_EPS, CULL_NEAR, CULL_FAR,
+  InstanceCuller, REPACK_EPS, REPACK_SWEEP, FRUSTUM_SLACK, CULL_NEAR, CULL_FAR,
 } from '../src/world/InstanceCull.js';
 
 /* ------------------------------------------------------------------ utils */
@@ -66,6 +67,90 @@ function packedColours(mesh) {
 }
 
 const at = (x, y = 0, z = 0) => ({ x, y, z });
+
+/* ------------------------------------------------------- frustum helpers */
+
+const DEG = Math.PI / 180;
+const FOV = 72;                 // Engine.js's camera, before the sprint punch
+const ASPECT = 16 / 9;
+
+/** Horizontal half-angle of the default frustum — the vertical fov widened by aspect. */
+const H_HALF = Math.atan(ASPECT * Math.tan((FOV * DEG) / 2));
+
+/** x of the right plane at a given depth ahead of an unrotated camera. */
+const edgeX = (depth) => depth * Math.tan(H_HALF);
+
+/** Row-major 3x3 multiply. */
+function mul3(a, b) {
+  const out = new Array(9);
+  for (let r = 0; r < 3; r++) {
+    for (let c = 0; c < 3; c++) {
+      out[r * 3 + c] = a[r * 3] * b[c] + a[r * 3 + 1] * b[3 + c] + a[r * 3 + 2] * b[6 + c];
+    }
+  }
+  return out;
+}
+
+const rotX = (t) => [1, 0, 0, 0, Math.cos(t), -Math.sin(t), 0, Math.sin(t), Math.cos(t)];
+const rotY = (t) => [Math.cos(t), 0, Math.sin(t), 0, 1, 0, -Math.sin(t), 0, Math.cos(t)];
+const rotZ = (t) => [Math.cos(t), -Math.sin(t), 0, Math.sin(t), Math.cos(t), 0, 0, 0, 1];
+
+/** Column-major 4x4 multiply, a·b. */
+function mul4(a, b) {
+  const out = new Float64Array(16);
+  for (let c = 0; c < 4; c++) {
+    for (let r = 0; r < 4; r++) {
+      let s = 0;
+      for (let k = 0; k < 4; k++) s += a[k * 4 + r] * b[c * 4 + k];
+      out[c * 4 + r] = s;
+    }
+  }
+  return out;
+}
+
+/**
+ * `projectionMatrix · matrixWorldInverse` as three.js would build it: a
+ * symmetric perspective projection, WebGL clip space, Euler order YXZ, camera
+ * looking down its own -Z. Angles in degrees.
+ */
+function viewProj({
+  pos = { x: 0, y: 0, z: 0 }, yaw = 0, pitch = 0, roll = 0,
+  fov = FOV, aspect = ASPECT, near = 0.1, far = 2000,
+} = {}) {
+  const R = mul3(mul3(rotY(yaw * DEG), rotX(pitch * DEG)), rotZ(roll * DEG));
+  // Columns of R are the camera's right / up / backward axes in world space,
+  // so its rows are the view matrix's basis.
+  const axis = (c) => [R[c], R[3 + c], R[6 + c]];
+  const right = axis(0); const up = axis(1); const back = axis(2);
+  const dot = (v) => v[0] * pos.x + v[1] * pos.y + v[2] * pos.z;
+
+  const v = new Float64Array(16);
+  v[0] = right[0]; v[4] = right[1]; v[8] = right[2]; v[12] = -dot(right);
+  v[1] = up[0]; v[5] = up[1]; v[9] = up[2]; v[13] = -dot(up);
+  v[2] = back[0]; v[6] = back[1]; v[10] = back[2]; v[14] = -dot(back);
+  v[15] = 1;
+
+  const t = Math.tan((fov * DEG) / 2);
+  const p = new Float64Array(16);
+  p[0] = 1 / (aspect * t);
+  p[5] = 1 / t;
+  p[10] = -(far + near) / (far - near);
+  p[11] = -1;
+  p[14] = (-2 * far * near) / (far - near);
+
+  return mul4(p, v);
+}
+
+/**
+ * Camera position and matrix as one argument pair, so a test cannot describe
+ * one pose in the position and a different one in the matrix.
+ *
+ *   c.update(...look({ yaw: 180 }))
+ */
+function look(opts = {}) {
+  const pos = opts.pos ?? { x: 0, y: 0, z: 0 };
+  return [pos, viewProj({ ...opts, pos })];
+}
 
 /* ------------------------------------------------------------- radius test */
 
@@ -355,9 +440,238 @@ test('dispose drops the registry and stops touching meshes', () => {
   assert.equal(mesh.count, 2, 'a disposed culler no longer owns the mesh');
 });
 
+/* ---------------------------------------------------------------- frustum */
+
+test('rejects what is behind the camera', () => {
+  const positions = [[0, 0, -50], [0, 0, 50]];
+  const mesh = fakeMesh(positions);
+  const c = new InstanceCuller({ slack: 0 });
+  c.add(mesh, centresOf(positions), { radius: 100 });
+
+  c.update(...look());
+  assert.deepEqual(packedOrder(mesh), [0], 'the one ahead survives, the one behind does not');
+});
+
+test('keeps what is inside the view cone and drops what is beside it', () => {
+  const positions = [
+    [0, 0, -50],                 // dead ahead
+    [edgeX(50) - 5, 0, -50],     // just inside the right edge
+    [edgeX(50) + 5, 0, -50],     // just outside it
+    [60, 0, 0],                  // square off the right shoulder
+  ];
+  const mesh = fakeMesh(positions);
+  const c = new InstanceCuller({ slack: 0 });
+  c.add(mesh, centresOf(positions), { radius: 100 });
+
+  c.update(...look());
+  assert.deepEqual(packedOrder(mesh), [0, 1]);
+});
+
+test('the distance radius still applies inside the cone', () => {
+  const positions = [[0, 0, -50], [0, 0, -300]];
+  const mesh = fakeMesh(positions);
+  const c = new InstanceCuller({ slack: 0 });
+  c.add(mesh, centresOf(positions), { radius: 100 });
+
+  c.update(...look());
+  assert.deepEqual(packedOrder(mesh), [0], 'dead ahead, but past the radius');
+});
+
+test('cullRadius keeps an instance whose body straddles a plane', () => {
+  // 5m further out in x puts the centre 5·cos(H_HALF) ≈ 3.1m past the plane.
+  const positions = [[edgeX(50) + 5, 0, -50]];
+  const past = 5 * Math.cos(H_HALF);
+
+  const point = fakeMesh(positions);
+  const cp = new InstanceCuller({ slack: 0 });
+  cp.add(point, centresOf(positions), { radius: 100, cullRadius: 0 });
+  cp.update(...look());
+  assert.equal(point.count, 0, 'a centre-only test rejects it');
+
+  const bounded = fakeMesh(positions);
+  const cb = new InstanceCuller({ slack: 0 });
+  cb.add(bounded, centresOf(positions), { radius: 100, cullRadius: past + 0.5 });
+  cb.update(...look());
+  assert.equal(bounded.count, 1, 'a body that reaches back over the plane is kept');
+});
+
+test('slack keeps a just-outside instance so it is already there when it enters', () => {
+  const positions = [[edgeX(50) + 5, 0, -50]];
+  const past = 5 * Math.cos(H_HALF);
+  const mesh = fakeMesh(positions);
+  const c = new InstanceCuller({ slack: past + 0.5 });
+  c.add(mesh, centresOf(positions), { radius: 100 });
+
+  c.update(...look());
+  assert.equal(mesh.count, 1);
+});
+
+test('instances come back when the camera turns to face them', () => {
+  const positions = [[0, 0, -50], [0, 0, 50]];
+  const mesh = fakeMesh(positions);
+  const c = new InstanceCuller({ slack: 0 });
+  c.add(mesh, centresOf(positions), { radius: 100 });
+
+  c.update(...look());
+  assert.deepEqual(packedOrder(mesh), [0]);
+
+  assert.equal(c.update(...look({ yaw: 180 })), true);
+  assert.deepEqual(packedOrder(mesh), [1]);
+  assert.deepEqual(packedColours(mesh), [1]);
+});
+
+test('a frustum repack still clears stale slots', () => {
+  const positions = [[0, 0, -50], [0, 0, -60], [0, 0, 50], [0, 0, 60]];
+  const mesh = fakeMesh(positions);
+  const c = new InstanceCuller({ slack: 0 });
+  c.add(mesh, centresOf(positions), { radius: 100 });
+
+  c.update(...look());
+  assert.deepEqual(packedOrder(mesh), [0, 1]);
+
+  c.update(...look({ yaw: 180 }));
+  assert.deepEqual(packedOrder(mesh), [2, 3]);
+  assert.deepEqual(packedColours(mesh), [2, 3]);
+
+  c.update(...look());
+  assert.deepEqual(packedOrder(mesh), [0, 1]);
+  assert.deepEqual(packedColours(mesh), [0, 1]);
+});
+
+test('omitting the matrix culls by distance alone', () => {
+  const positions = [[0, 0, -50], [0, 0, 50]];
+  const mesh = fakeMesh(positions);
+  const c = new InstanceCuller({ slack: 0 });
+  c.add(mesh, centresOf(positions), { radius: 100 });
+
+  c.update(at(0));
+  assert.equal(mesh.count, 2, 'nothing is behind a camera that has no orientation');
+});
+
+/* ----------------------------------------------------------- sweep gating */
+
+test('skips the repack until the frustum has swept REPACK_SWEEP', () => {
+  // Reach is 100m, so the default 12m of sweep is 6.9° of turn.
+  const positions = [[0, 0, -50], [edgeX(50) + 2, 0, -50]];
+  const mesh = fakeMesh(positions);
+  const c = new InstanceCuller({ slack: 0 });
+  c.add(mesh, centresOf(positions), { radius: 100 });
+
+  c.update(...look());
+  assert.equal(mesh.count, 1);
+
+  // Under the threshold: instance 1 has turned into view, so the count holding
+  // at 1 is what proves the gate held.
+  assert.equal(c.update(...look({ yaw: -5 })), false, '5° sweeps 8.7m');
+  assert.equal(mesh.count, 1);
+
+  assert.equal(c.update(...look({ yaw: -10 })), true, '10° sweeps 17.4m');
+  assert.equal(mesh.count, 2);
+});
+
+test('camera roll sweeps the planes though it turns no look vector', () => {
+  const positions = [[0, 0, -50]];
+  const mesh = fakeMesh(positions);
+  const c = new InstanceCuller({ slack: 0 });
+  c.add(mesh, centresOf(positions), { radius: 100 });
+
+  c.update(...look());
+  assert.equal(c.update(...look({ roll: 5 })), false, 'sweeps 7.1m at the top plane');
+  assert.equal(c.update(...look({ roll: 14 })), true, 'sweeps 19.6m');
+});
+
+test('the sprint FOV punch sweeps the planes though it turns no look vector', () => {
+  const positions = [[0, 0, -50]];
+  const mesh = fakeMesh(positions);
+  const c = new InstanceCuller({ slack: 0 });
+  c.add(mesh, centresOf(positions), { radius: 100 });
+
+  c.update(...look());
+  assert.equal(c.update(...look({ fov: 76 })), false, '2° of widening sweeps 3.5m');
+  assert.equal(c.update(...look({ fov: 90 })), true, '9° of widening sweeps 15.5m');
+});
+
+test('the sweep threshold scales with the furthest instance registered', () => {
+  const positions = [[0, 0, -50]];
+  const near = new InstanceCuller({ slack: 0 });
+  near.add(fakeMesh(positions), centresOf(positions), { radius: 50 });
+  const far = new InstanceCuller({ slack: 0 });
+  far.add(fakeMesh(positions), centresOf(positions), { radius: 200 });
+
+  near.update(...look());
+  far.update(...look());
+  // 8° of turn sweeps 7.0m over a 50m reach but 27.8m over a 200m one.
+  assert.equal(near.update(...look({ yaw: 8 })), false);
+  assert.equal(far.update(...look({ yaw: 8 })), true);
+});
+
+test('translation still triggers a repack when the frustum has not turned', () => {
+  const positions = [[0, 0, -50]];
+  const mesh = fakeMesh(positions);
+  const c = new InstanceCuller({ slack: 0 });
+  c.add(mesh, centresOf(positions), { radius: 100 });
+
+  c.update(...look());
+  assert.equal(c.update(...look({ pos: { x: 0, y: 0, z: REPACK_EPS + 1 } })), true);
+});
+
+test('a hard about-face is not read as no movement at all', () => {
+  const positions = [[0, 0, -50]];
+  const mesh = fakeMesh(positions);
+  const c = new InstanceCuller({ slack: 0 });
+  c.add(mesh, centresOf(positions), { radius: 100 });
+
+  c.update(...look());
+  // sin folds back towards zero past 90°, so the raw sine of 180° is 0.
+  assert.equal(c.update(...look({ yaw: 180 })), true);
+});
+
+/* ------------------------------------------- failing loudly, frustum edition */
+
+test('rejects a short view-projection matrix', () => {
+  const positions = [[0, 0, -50]];
+  const c = new InstanceCuller();
+  c.add(fakeMesh(positions), centresOf(positions), { radius: 100 });
+  assert.throws(() => c.update(at(0), new Float64Array(9)), /need 16/);
+});
+
+test('rejects a degenerate view-projection matrix', () => {
+  const positions = [[0, 0, -50]];
+  const c = new InstanceCuller();
+  c.add(fakeMesh(positions), centresOf(positions), { radius: 100 });
+  assert.throws(() => c.update(at(0), new Float64Array(16)), /degenerate frustum plane/);
+});
+
+test('rejects a bad cullRadius', () => {
+  const positions = [[0, 0, 0]];
+  const c = new InstanceCuller();
+  assert.throws(
+    () => c.add(fakeMesh(positions), centresOf(positions), { radius: 10, cullRadius: -1 }),
+    /bad cullRadius/,
+  );
+  assert.throws(
+    () => c.add(fakeMesh(positions), centresOf(positions), { radius: 10, cullRadius: Infinity }),
+    /bad cullRadius/,
+  );
+});
+
 /* ------------------------------------------------------------------ tiers */
 
 test('the near tier is shorter than the far tier', () => {
   assert.ok(CULL_NEAR < CULL_FAR);
   assert.ok(REPACK_EPS > 0);
+});
+
+test('the slack covers both repack triggers with margin', () => {
+  // The triggers are independent and a strafing turn accumulates both, so the
+  // worst case between repacks is their sum. Slack that merely equals it pops.
+  assert.ok(
+    FRUSTUM_SLACK > REPACK_EPS + REPACK_SWEEP,
+    `slack ${FRUSTUM_SLACK} must exceed ${REPACK_EPS} + ${REPACK_SWEEP}`,
+  );
+  assert.ok(FRUSTUM_SLACK >= (REPACK_EPS + REPACK_SWEEP) * 1.25, 'and by a real margin');
+});
+
+test('REPACK_SWEEP is 4 degrees at the far cull radius', () => {
+  assert.ok(Math.abs(REPACK_SWEEP - CULL_FAR * Math.sin(4 * DEG)) < 0.2);
 });

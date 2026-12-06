@@ -7,31 +7,21 @@
  * screenshot so a slow capture cannot cost us the result.
  */
 import { chromium } from 'playwright';
-import { spawn } from 'node:child_process';
 import { mkdir } from 'node:fs/promises';
+import { startVite, waitForServer } from './_devserver.mjs';
 
 const PORT = 5311;
-const url = `http://127.0.0.1:${PORT}/`;
 
 await mkdir('shots/settings', { recursive: true });
 
-const server = spawn('npx.cmd', ['vite', '--port', String(PORT), '--host', '127.0.0.1', '--strictPort'], {
-  stdio: 'pipe', shell: true,
+const { stop: stopServer, url } = startVite(PORT, {
+  onStderr: (d) => process.stderr.write(`[vite] ${d}`),
 });
-server.stderr.on('data', (d) => process.stderr.write(`[vite] ${d}`));
-
-async function waitForServer() {
-  for (let i = 0; i < 120; i++) {
-    try { const r = await fetch(url); if (r.ok) return; } catch { /* not up yet */ }
-    await new Promise((r) => setTimeout(r, 300));
-  }
-  throw new Error('dev server never came up');
-}
 
 const logs = [];
 let browser;
 try {
-  await waitForServer();
+  await waitForServer(url);
   browser = await chromium.launch({ args: ['--use-angle=d3d11', '--ignore-gpu-blocklist'] });
   const page = await browser.newPage({ viewport: { width: 1600, height: 900 }, deviceScaleFactor: 1 });
   page.on('console', (m) => logs.push(`[${m.type()}] ${m.text()}`));
@@ -189,5 +179,5 @@ try {
   process.exitCode = 1;
 } finally {
   await browser?.close();
-  server.kill();
+  stopServer();
 }
